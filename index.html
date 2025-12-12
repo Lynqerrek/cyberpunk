@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cyberpunk FPS Movement</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; }
+        canvas { display: block; }
+        
+        /* --- UI Overlay --- */
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.85);
+            color: #0ff;
+            transition: opacity 0.3s;
+            z-index: 30;
+            text-shadow: 0 0 10px #0ff;
+        }
+        
+        #damage-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            box-shadow: inset 0 0 0 0 rgba(255, 0, 0, 0);
+            transition: box-shadow 0.1s;
+            z-index: 10;
+        }
+
+        .keys {
+            margin-top: 20px;
+            font-size: 14px;
+            color: #0aa;
+            text-align: center;
+            line-height: 1.6;
+        }
+        
+        kbd {
+            background: rgba(0, 255, 255, 0.1);
+            border: 1px solid #0ff;
+            border-radius: 2px;
+            padding: 2px 6px;
+            font-weight: bold;
+            color: #fff;
+            box-shadow: 0 0 5px rgba(0, 255, 255, 0.2);
+        }
+
+        h1 { margin: 0 0 10px 0; letter-spacing: 4px; text-transform: uppercase; font-style: italic; }
+        p { margin: 0; }
+        
+        /* --- Cyberpunk HUD --- */
+        #cyber-hud {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            pointer-events: none;
+            z-index: 15;
+            transform: skewX(-10deg);
+            transform-origin: bottom left;
+            transition: opacity 0.3s;
+        }
+
+        .hud-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .hud-label {
+            font-size: 14px;
+            font-weight: bold;
+            width: 70px;
+            text-align: right;
+            text-shadow: 0 0 5px currentColor;
+        }
+
+        .bar-frame {
+            width: 250px;
+            height: 16px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            position: relative;
+            overflow: hidden;
+            clip-path: polygon(0 0, 100% 0, 100% 70%, 95% 100%, 0 100%);
+        }
+
+        .bar-fill {
+            height: 100%;
+            width: 100%;
+            transition: width 0.1s linear;
+            box-shadow: 0 0 10px currentColor;
+            position: relative;
+        }
+        
+        .bar-fill::after {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.2) 50%, transparent 100%);
+            background-size: 200% 100%;
+            animation: scan 2s infinite linear;
+        }
+
+        @keyframes scan {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+
+        .health-theme { color: #ff0055; }
+        .health-bar { background: #ff0055; }
+        
+        .stamina-theme { color: #00ffff; }
+        .stamina-bar { background: #00ffff; }
+
+        .hud-val {
+            font-size: 18px;
+            font-weight: bold;
+            width: 40px;
+        }
+
+        /* Center Crosshair */
+        #crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 4px; height: 4px;
+            background: #0ff;
+            box-shadow: 0 0 5px #0ff;
+            transform: translate(-50%, -50%) rotate(45deg);
+            pointer-events: none;
+            z-index: 15;
+            transition: transform 0.05s;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="damage-overlay"></div>
+    <div id="crosshair"></div>
+
+    <!-- UI Overlay -->
+    <div id="ui-layer">
+        <h1>NEON PROTOCOL</h1>
+        <p>Advanced Movement Demo</p>
+        <div class="keys">
+            <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move &nbsp; <kbd>L-Click</kbd> Punch</p>
+            <p><kbd>SHIFT</kbd> Run &nbsp; <kbd>C</kbd> Slide / Crouch</p>
+        </div>
+    </div>
+
+    <!-- HUD -->
+    <div id="cyber-hud">
+        <!-- Health Row -->
+        <div class="hud-row health-theme">
+            <div class="hud-label">VITALS</div>
+            <div class="bar-frame">
+                <div id="health-bar-fill" class="bar-fill health-bar"></div>
+            </div>
+            <div id="health-val" class="hud-val">100</div>
+        </div>
+
+        <!-- Stamina Row -->
+        <div class="hud-row stamina-theme">
+            <div class="hud-label">ENERGY</div>
+            <div class="bar-frame">
+                <div id="stamina-bar-fill" class="bar-fill stamina-bar"></div>
+            </div>
+            <div id="stamina-val" class="hud-val">100</div>
+        </div>
+    </div>
+
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // --- Configuration ---
+        const CONFIG = {
+            fov: 90,            
+            
+            fovOffsets: {
+                walk: 2,
+                run: 10,
+                slide: 15,
+                backward: -5,
+                air: 5,
+                crouch: -10     
+            },
+            fovLerpSpeed: 6.0,  
+            
+            // Base Speeds
+            walkSpeed: 4.5,     
+            runSpeed: 9.0,      
+            backwardSpeed: 2.8, 
+            crouchSpeed: 1.8,   
+            
+            // Physics
+            jumpForce: 8.5,     
+            gravity: 28.0,      
+            friction: 10.0,     
+            airResistance: 0.5, 
+            
+            // Slide Mechanics
+            slideBoost: 30.0,     
+            slideFriction: 1.8,     
+            slideTurnPenalty: 0.2,  
+            slideHoldTime: 0.1,     
+            slideMinSpeed: 1.0,     
+            slideStopSpeed: 8.0,    
+            slideCooldown: 0.45,    
+            
+            // Stats System
+            maxHealth: 100,
+            healthRegen: 5,        
+            healthRegenDelay: 3.0, 
+            fallDamageThreshold: 12.0, 
+            fallDamageMult: 4.0,   
+            
+            maxStamina: 100,
+            staminaRegen: 15,      
+            staminaRegenDelay: 1.0,
+            runCost: 5.0,          
+            jumpCost: 5,           
+            slideCost: 12,         
+            exhaustionThreshold: 10, 
+
+            // Mouse Look
+            lookSensitivity: 0.002,
+            lookSmoothing: 0.6, 
+            
+            // Camera Height
+            standingHeight: 1.7, 
+            crouchHeight: 0.6,   
+            heightLerpSpeed: 8.0,
+
+            // Effects
+            tiltMult: 0.004,      
+            maxTilt: 0.1,         
+            bobSpeed: 10,
+            bobAmount: 0.05,
+            landingShake: 0.3,
+            
+            // HUD Effects
+            swayAmount: 20.0,     
+            swaySmoothing: 10.0,   
+            moveSwayMult: 1.5,     
+            moveScaleMult: 0.005,
+
+            // Punch Settings
+            punchSpeed: 0.06,       
+            punchRecovery: 0.18,    
+            punchCooldown: 0.25,    
+            punchReach: 0.75,       
+            swayHandsAmount: 0.08   
+        };
+
+        // --- Globals ---
+        let camera, scene, renderer;
+        let lastTime = performance.now();
+        let isLocked = false;
+        
+        // Physics State
+        const player = {
+            velocity: new THREE.Vector3(),
+            direction: new THREE.Vector3(),
+            onGround: false,
+            wasOnGround: false, 
+            isCrouching: false, 
+            isSliding: false,   
+            isRunning: false,
+            canJump: false,
+            lastYaw: 0,
+            health: 100,
+            stamina: 100,
+            lastDamageTime: 0,
+            lastStaminaUseTime: 0,
+            isExhausted: false
+        };
+
+        // Input State
+        const moveState = {
+            forward: false,
+            backward: false,
+            left: false,
+            right: false,
+            cPressed: false,
+            cPressTime: 0,
+            slideCancelled: false, 
+            lastSlideEndTime: 0,
+            cLocked: false,
+            spacePressed: false
+        };
+
+        // Camera Logic
+        let pitchObject = new THREE.Object3D(); 
+        let yawObject = new THREE.Object3D();   
+        let headBobTimer = 0;
+        let targetYaw = 0;
+        let targetPitch = 0;
+        let landingDip = 0; 
+        
+        // Hand Logic
+        let handsGroup = new THREE.Group();
+        let leftHand, rightHand;
+        let handSwayX = 0;
+        let handSwayY = 0;
+        let punchState = {
+            active: false,
+            side: 'right', // 'left' or 'right'
+            time: 0,
+            lastPunchTime: 0,
+            randX: 0,
+            randY: 0,
+            randRot: 0
+        };
+
+        // Camera Shake State
+        let camShakePitch = 0;
+        let camShakeYaw = 0;
+        let camShakeRoll = 0;
+        
+        // HUD Sway State
+        let hudSwayX = 0;
+        let hudSwayY = 0;
+        let currentHudScale = 1.0;
+
+        // UI Elements
+        const uiLayer = document.getElementById('ui-layer');
+        const damageOverlay = document.getElementById('damage-overlay');
+        const healthBar = document.getElementById('health-bar-fill');
+        const staminaBar = document.getElementById('stamina-bar-fill');
+        const healthVal = document.getElementById('health-val');
+        const staminaVal = document.getElementById('stamina-val');
+        const cyberHud = document.getElementById('cyber-hud');
+        const crosshair = document.getElementById('crosshair');
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x111111);
+            scene.fog = new THREE.Fog(0x111111, 10, 100);
+
+            camera = new THREE.PerspectiveCamera(CONFIG.fov, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            yawObject.rotation.order = 'YXZ';
+            pitchObject.rotation.order = 'YXZ';
+
+            scene.add(yawObject);
+            yawObject.add(pitchObject);
+            pitchObject.add(camera);
+            yawObject.position.set(0, CONFIG.standingHeight, 0);
+
+            // Create Hands
+            createHands();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            setupLighting();
+            createLevel();
+
+            document.addEventListener('keydown', onKeyDown, false);
+            document.addEventListener('keyup', onKeyUp, false);
+            document.addEventListener('mousemove', onMouseMove, false);
+            document.addEventListener('pointerlockchange', onPointerLockChange, false);
+            document.addEventListener('mousedown', onMouseDown, false);
+            uiLayer.addEventListener('click', () => {
+                document.body.requestPointerLock();
+            });
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function createHands() {
+            pitchObject.add(handsGroup);
+            // Lower hands slightly and move forward to avoid clipping
+            handsGroup.position.set(0, -0.1, 0); 
+
+            // Materials
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.7, metalness: 0.1 }); 
+            const metalMat = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.3, metalness: 0.9 }); 
+            const cableMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }); 
+            const neonMat = new THREE.MeshBasicMaterial({ color: 0x00ffff }); 
+
+            function buildFist(isLeft) {
+                const fistGroup = new THREE.Group();
+                const sign = isLeft ? -1 : 1;
+
+                // Arm/Forearm
+                const armGeo = new THREE.BoxGeometry(0.12, 0.12, 0.6);
+                const arm = new THREE.Mesh(armGeo, skinMat);
+                arm.position.set(0, 0, 0.3); 
+                fistGroup.add(arm);
+                
+                // Cyber Plate
+                const plateGeo = new THREE.BoxGeometry(0.1, 0.02, 0.4);
+                const plate = new THREE.Mesh(plateGeo, metalMat);
+                plate.position.set(0, 0.065, 0.3);
+                fistGroup.add(plate);
+
+                // Cables
+                const cableGeo = new THREE.CylinderGeometry(0.01, 0.01, 0.5, 6);
+                const cable1 = new THREE.Mesh(cableGeo, cableMat);
+                cable1.rotation.x = Math.PI / 2;
+                cable1.position.set(0.04, 0.07, 0.3);
+                fistGroup.add(cable1);
+                
+                const cable2 = new THREE.Mesh(cableGeo, cableMat);
+                cable2.rotation.x = Math.PI / 2;
+                cable2.position.set(-0.04, 0.07, 0.3);
+                fistGroup.add(cable2);
+
+                // Palm
+                const handGeo = new THREE.BoxGeometry(0.14, 0.14, 0.15);
+                const hand = new THREE.Mesh(handGeo, skinMat);
+                hand.position.set(0, 0, -0.1);
+                fistGroup.add(hand);
+
+                // Knuckles
+                const knuckGeo = new THREE.BoxGeometry(0.15, 0.06, 0.06);
+                const knuck = new THREE.Mesh(knuckGeo, metalMat);
+                knuck.position.set(0, 0.05, -0.15);
+                fistGroup.add(knuck);
+
+                // Neon Knuckle Lights
+                for(let i=0; i<4; i++) {
+                    const lightGeo = new THREE.BoxGeometry(0.02, 0.02, 0.01);
+                    const light = new THREE.Mesh(lightGeo, neonMat);
+                    const xOff = (i - 1.5) * 0.035;
+                    light.position.set(xOff, 0.06, -0.185);
+                    fistGroup.add(light);
+                }
+
+                // Neon Trim
+                const trimGeo = new THREE.BoxGeometry(0.01, 0.01, 0.4);
+                const trim = new THREE.Mesh(trimGeo, neonMat);
+                trim.position.set(sign * 0.065, 0, 0.2);
+                fistGroup.add(trim);
+
+                // Fingers
+                for(let i=0; i<4; i++) {
+                    const fingGeo = new THREE.BoxGeometry(0.03, 0.03, 0.08);
+                    const fing = new THREE.Mesh(fingGeo, skinMat);
+                    const xOff = (i - 1.5) * 0.035;
+                    fing.position.set(xOff, -0.02, -0.18);
+                    fing.rotation.x = -0.5;
+                    fistGroup.add(fing);
+                }
+
+                // Thumb
+                const thumbGeo = new THREE.BoxGeometry(0.04, 0.04, 0.1);
+                const thumb = new THREE.Mesh(thumbGeo, skinMat);
+                thumb.position.set(-sign * 0.05, 0.02, -0.05);
+                thumb.rotation.y = sign * 0.5;
+                thumb.rotation.x = 0.5;
+                fistGroup.add(thumb);
+
+                return fistGroup;
+            }
+
+            leftHand = buildFist(true);
+            leftHand.position.set(-0.5, -0.4, -0.5);
+            leftHand.rotation.set(0.2, -0.2, -0.2); 
+            handsGroup.add(leftHand);
+
+            rightHand = buildFist(false);
+            rightHand.position.set(0.5, -0.4, -0.5);
+            rightHand.rotation.set(0.2, 0.2, 0.2);
+            handsGroup.add(rightHand);
+        }
+
+        function setupLighting() {
+            const hemiLight = new THREE.HemisphereLight(0xeeeeff, 0x777788, 0.2);
+            hemiLight.position.set(0, 50, 0);
+            scene.add(hemiLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+            dirLight.position.set(-20, 50, 20);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            scene.add(dirLight);
+        }
+
+        function createLevel() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 512;
+            const context = canvas.getContext('2d');
+            context.fillStyle = '#1a1a1a';
+            context.fillRect(0,0,512,512);
+            context.strokeStyle = '#333';
+            context.lineWidth = 4;
+            context.strokeRect(0,0,512,512);
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(200, 200);
+
+            const floorMat = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.8, metalness: 0.2 });
+            const floorGeo = new THREE.PlaneGeometry(200, 200);
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+            const boxMat = new THREE.MeshStandardMaterial({ color: 0xcc4444, roughness: 0.5 });
+            const boxMat2 = new THREE.MeshStandardMaterial({ color: 0x4444cc, roughness: 0.5 });
+
+            for (let i = 0; i < 40; i++) {
+                const mat = Math.random() > 0.5 ? boxMat : boxMat2;
+                const mesh = new THREE.Mesh(boxGeo, mat);
+                const sx = Math.random() * 3 + 1;
+                const sy = Math.random() * 3 + 1;
+                const sz = Math.random() * 3 + 1;
+                mesh.scale.set(sx, sy, sz);
+                mesh.position.x = (Math.random() - 0.5) * 80;
+                mesh.position.z = (Math.random() - 0.5) * 80;
+                mesh.position.y = sy / 2; 
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+            }
+            
+            const platform = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({color:0xffffff}));
+            platform.scale.set(10, 1.5, 10);
+            platform.position.set(0, 0.75, -15);
+            platform.receiveShadow = true;
+            platform.castShadow = true;
+            scene.add(platform);
+            
+            const highPlat = new THREE.Mesh(boxGeo, boxMat);
+            highPlat.scale.set(10, 1, 10);
+            highPlat.position.set(-20, 15, -20);
+            scene.add(highPlat);
+        }
+
+        function addCameraShake(pitch, yaw, roll) {
+            camShakePitch += pitch;
+            camShakeYaw += yaw;
+            camShakeRoll += roll;
+        }
+
+        // --- Input Handling ---
+
+        function onPointerLockChange() {
+            if (document.pointerLockElement === document.body) {
+                isLocked = true;
+                uiLayer.style.opacity = '0';
+                uiLayer.style.pointerEvents = 'none';
+            } else {
+                isLocked = false;
+                uiLayer.style.opacity = '1';
+                uiLayer.style.pointerEvents = 'auto';
+            }
+        }
+
+        function onMouseDown(event) {
+            if (!isLocked) return;
+            if (event.button === 0) { // Left Click
+                const now = performance.now() / 1000;
+                // Block punch if zoomed
+                if (!punchState.active && !player.isZoomed && now - punchState.lastPunchTime > CONFIG.punchCooldown) {
+                    punchState.active = true;
+                    punchState.time = 0;
+                    punchState.lastPunchTime = now;
+                    // Swap hands
+                    punchState.side = (punchState.side === 'right') ? 'left' : 'right';
+                    
+                    // Generate Random Imperfections
+                    punchState.randX = (Math.random() - 0.5) * 0.15; 
+                    punchState.randY = (Math.random() - 0.5) * 0.15; 
+                    punchState.randRot = (Math.random() - 0.5) * 0.3; 
+                }
+            }
+        }
+
+        function onMouseMove(event) {
+            if (!isLocked) return;
+            
+            let movementX = event.movementX || 0;
+            let movementY = event.movementY || 0;
+
+            if (Math.abs(movementX) > 100) movementX = 0;
+            if (Math.abs(movementY) > 100) movementY = 0;
+
+            const effectiveSensitivity = CONFIG.lookSensitivity;
+
+            targetYaw -= movementX * effectiveSensitivity;
+            targetPitch -= movementY * effectiveSensitivity;
+            targetPitch = Math.max( - Math.PI / 2 + 0.01, Math.min( Math.PI / 2 - 0.1, targetPitch ) );
+            
+            // HUD & Hand Sway
+            const swaySensitivity = 0.5;
+            hudSwayX += movementX * swaySensitivity;
+            hudSwayY += movementY * swaySensitivity;
+            
+            hudSwayX = Math.max(-CONFIG.swayAmount, Math.min(CONFIG.swayAmount, hudSwayX));
+            hudSwayY = Math.max(-CONFIG.swayAmount, Math.min(CONFIG.swayAmount, hudSwayY));
+
+            // Hand Sway (Inverse drag)
+            handSwayX = THREE.MathUtils.lerp(handSwayX, -movementX * CONFIG.swayHandsAmount, 0.1);
+            handSwayY = THREE.MathUtils.lerp(handSwayY, movementY * CONFIG.swayHandsAmount, 0.1);
+        }
+
+        function onScroll(event) {
+            // No zoom
+        }
+
+        function onKeyDown(event) {
+            if (event.repeat) return;
+            
+            switch (event.code) {
+                case 'ArrowUp':
+                case 'KeyW': moveState.forward = true; break;
+                case 'ArrowLeft':
+                case 'KeyA': moveState.left = true; break;
+                case 'ArrowDown':
+                case 'KeyS': moveState.backward = true; break;
+                case 'ArrowRight':
+                case 'KeyD': moveState.right = true; break;
+                case 'ShiftLeft':
+                case 'ShiftRight': player.isRunning = true; break;
+                case 'Space': 
+                    moveState.spacePressed = true;
+                    break;
+                case 'KeyC': 
+                    // TOGGLE MODE (Running)
+                    if (player.isRunning) {
+                        if (player.isSliding || player.isCrouching) {
+                            player.isSliding = false;
+                            player.isCrouching = false;
+                            moveState.lastSlideEndTime = performance.now() / 1000;
+                        } else {
+                            const timeSeconds = performance.now() / 1000;
+                            if (timeSeconds - moveState.lastSlideEndTime > CONFIG.slideCooldown) {
+                                const speed = Math.sqrt(player.velocity.x**2 + player.velocity.z**2);
+                                if (speed > CONFIG.slideMinSpeed && !player.isExhausted && player.stamina >= CONFIG.slideCost) {
+                                    player.isSliding = true;
+                                    player.isCrouching = true;
+                                    useStamina(CONFIG.slideCost, timeSeconds);
+                                    let dir = new THREE.Vector3(player.velocity.x, 0, player.velocity.z).normalize();
+                                    if (dir.lengthSq() < 0.1) dir.set(0, 0, -1).applyEuler(new THREE.Euler(0, yawObject.rotation.y, 0));
+                                    if (player.onGround) {
+                                        player.velocity.x = dir.x * CONFIG.slideBoost;
+                                        player.velocity.z = dir.z * CONFIG.slideBoost;
+                                    } else {
+                                        player.velocity.x += dir.x * 5.0; 
+                                        player.velocity.z += dir.z * 5.0;
+                                    }
+                                } else {
+                                    player.isCrouching = true; 
+                                }
+                            }
+                        }
+                    } 
+                    else {
+                        player.isCrouching = true;
+                    }
+                    
+                    moveState.cPressed = true;
+                    break;
+            }
+        }
+
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'ArrowUp':
+                case 'KeyW': moveState.forward = false; break;
+                case 'ArrowLeft':
+                case 'KeyA': moveState.left = false; break;
+                case 'ArrowDown':
+                case 'KeyS': moveState.backward = false; break;
+                case 'ArrowRight':
+                case 'KeyD': moveState.right = false; break;
+                case 'ShiftLeft':
+                case 'ShiftRight': player.isRunning = false; break;
+                case 'Space': moveState.spacePressed = false; break;
+                case 'KeyC': 
+                    moveState.cPressed = false;
+                    if (!player.isRunning && !player.isSliding) {
+                        player.isCrouching = false;
+                    }
+                    break;
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- Core Logic ---
+        
+        function takeDamage(amount) {
+            player.health = Math.max(0, player.health - amount);
+            player.lastDamageTime = performance.now() / 1000;
+            damageOverlay.style.boxShadow = "inset 0 0 50px 20px rgba(255, 0, 0, 0.6)";
+            setTimeout(() => {
+                damageOverlay.style.boxShadow = "inset 0 0 0 0 rgba(255, 0, 0, 0)";
+            }, 300);
+        }
+
+        function useStamina(amount, timeSeconds) {
+            player.stamina = Math.max(0, player.stamina - amount);
+            player.lastStaminaUseTime = timeSeconds;
+            if (player.stamina <= 0) player.isExhausted = true;
+        }
+
+        function updatePhysics(delta) {
+            const time = performance.now();
+            const timeSeconds = time / 1000;
+            
+            // --- STATS LOGIC ---
+            if (player.health < CONFIG.maxHealth && (timeSeconds - player.lastDamageTime > CONFIG.healthRegenDelay)) {
+                player.health = Math.min(CONFIG.maxHealth, player.health + CONFIG.healthRegen * delta);
+            }
+            if (timeSeconds - player.lastStaminaUseTime > CONFIG.staminaRegenDelay) {
+                player.stamina = Math.min(CONFIG.maxStamina, player.stamina + CONFIG.staminaRegen * delta);
+            }
+            if (player.isExhausted && player.stamina > CONFIG.exhaustionThreshold) {
+                player.isExhausted = false;
+            }
+            
+            // --- FALL DAMAGE ---
+            const fallingSpeed = -Math.min(player.velocity.y, 0);
+            if (!player.wasOnGround && player.onGround) {
+                if (fallingSpeed > CONFIG.fallDamageThreshold) {
+                    const diff = fallingSpeed - CONFIG.fallDamageThreshold;
+                    const dmg = diff * CONFIG.fallDamageMult;
+                    takeDamage(dmg);
+                    landingDip = Math.min(fallingSpeed * 0.05, CONFIG.landingShake * 2);
+                    addCameraShake(landingDip * 0.5, 0, 0); 
+                } else {
+                    landingDip = Math.min(fallingSpeed * 0.05, CONFIG.landingShake);
+                }
+            }
+            player.wasOnGround = player.onGround;
+
+            // Turn Rate
+            const currentYaw = yawObject.rotation.y;
+            const turnRate = Math.abs(currentYaw - player.lastYaw) / delta;
+            player.lastYaw = currentYaw;
+
+            // --- JUMP LOGIC ---
+            if (moveState.spacePressed && player.onGround) {
+                if (player.stamina >= CONFIG.jumpCost && !player.isExhausted) {
+                    player.velocity.y = CONFIG.jumpForce;
+                    player.onGround = false;
+                    useStamina(CONFIG.jumpCost, timeSeconds);
+                    if (player.isSliding) player.isSliding = false; 
+                }
+            }
+
+            // --- SLIDE LOGIC ---
+            if (player.isSliding) {
+                 const speed = Math.sqrt(player.velocity.x**2 + player.velocity.z**2);
+                 if (speed < CONFIG.slideStopSpeed) {
+                     player.isSliding = false;
+                     moveState.lastSlideEndTime = timeSeconds;
+                     player.isCrouching = false;
+                     if (moveState.cPressed) moveState.cLocked = true;
+                 }
+            }
+
+            // --- MOVEMENT PHYSICS ---
+            let targetSpeed = CONFIG.walkSpeed;
+            const isMovingForward = moveState.forward && !moveState.backward;
+            const isMovingBackward = moveState.backward && !moveState.forward;
+            const isMoving = moveState.forward || moveState.backward || moveState.left || moveState.right;
+
+            if (isMovingBackward) targetSpeed = CONFIG.backwardSpeed;
+            else if (player.isRunning && isMovingForward) {
+                if (!player.isExhausted && player.stamina > 0) {
+                    targetSpeed = CONFIG.runSpeed;
+                    if (isMoving && player.onGround) useStamina(CONFIG.runCost * delta, timeSeconds);
+                } else {
+                    targetSpeed = CONFIG.walkSpeed;
+                }
+            }
+            if (player.isCrouching) targetSpeed = CONFIG.crouchSpeed;
+
+            if (player.onGround) {
+                if (player.isSliding) {
+                    let slideDamp = CONFIG.slideFriction;
+                    if (turnRate > 0.1) slideDamp += turnRate * CONFIG.slideTurnPenalty;
+                    player.velocity.x -= player.velocity.x * slideDamp * delta;
+                    player.velocity.z -= player.velocity.z * slideDamp * delta;
+                } else {
+                    const speed = Math.sqrt(player.velocity.x*player.velocity.x + player.velocity.z*player.velocity.z);
+                    if (speed > 0) {
+                        const drop = speed * CONFIG.friction * delta;
+                        const newSpeed = Math.max(speed - drop, 0);
+                        if (speed > 0) {
+                            player.velocity.x *= newSpeed / speed;
+                            player.velocity.z *= newSpeed / speed;
+                        }
+                    }
+                }
+            } else {
+                player.velocity.x -= player.velocity.x * CONFIG.airResistance * delta;
+                player.velocity.z -= player.velocity.z * CONFIG.airResistance * delta;
+            }
+
+            player.velocity.y -= CONFIG.gravity * delta;
+
+            let wishDir = new THREE.Vector3();
+            const forward = Number(moveState.backward) - Number(moveState.forward);
+            const side = Number(moveState.right) - Number(moveState.left);
+            const camDir = new THREE.Vector3(0,0,-1).applyEuler(new THREE.Euler(0, yawObject.rotation.y, 0));
+            const camRight = new THREE.Vector3(1,0,0).applyEuler(new THREE.Euler(0, yawObject.rotation.y, 0));
+            wishDir.addScaledVector(camDir, -forward);
+            wishDir.addScaledVector(camRight, side);
+            wishDir.normalize();
+
+            if (!player.isSliding) {
+                if (player.onGround) {
+                    if (isMoving) player.velocity.addScaledVector(wishDir, targetSpeed * 10.0 * delta);
+                } else {
+                    if (wishDir.lengthSq() > 0) {
+                        const currentSpeed = new THREE.Vector3(player.velocity.x, 0, player.velocity.z).length();
+                        if (currentSpeed <= targetSpeed) {
+                             player.velocity.addScaledVector(wishDir, targetSpeed * 2.0 * delta);
+                             const newSpeed = new THREE.Vector3(player.velocity.x, 0, player.velocity.z).length();
+                             if (newSpeed > targetSpeed) {
+                                 const ratio = targetSpeed / newSpeed;
+                                 player.velocity.x *= ratio;
+                                 player.velocity.z *= ratio;
+                             }
+                        }
+                    }
+                }
+            }
+
+            yawObject.position.x += player.velocity.x * delta;
+            yawObject.position.z += player.velocity.z * delta;
+            yawObject.position.y += player.velocity.y * delta;
+
+            if (yawObject.position.y < 0) {
+                player.velocity.y = 0;
+                yawObject.position.y = 0;
+                player.onGround = true;
+            } else {
+                player.onGround = false;
+            }
+            
+            // --- UI UPDATES ---
+            healthBar.style.width = player.health + "%";
+            healthVal.innerText = Math.ceil(player.health);
+            staminaBar.style.width = player.stamina + "%";
+            staminaVal.innerText = Math.ceil(player.stamina);
+            
+            if (player.isExhausted) {
+                staminaBar.style.backgroundColor = "#ff0000";
+                staminaBar.parentElement.style.borderColor = "#ff0000";
+            } else {
+                staminaBar.style.backgroundColor = "#00ffff";
+                staminaBar.parentElement.style.borderColor = "rgba(255, 255, 255, 0.1)";
+            }
+        }
+
+        function updateCameraEffects(delta) {
+            const lerpFactor = 1.0 - Math.pow(1.0 - CONFIG.lookSmoothing, delta * 60);
+            yawObject.rotation.y = THREE.MathUtils.lerp(yawObject.rotation.y, targetYaw, lerpFactor);
+            
+            // --- PUNCH ANIMATION ---
+            if (punchState.active) {
+                punchState.time += delta;
+                const totalDur = CONFIG.punchSpeed + CONFIG.punchRecovery;
+                
+                let punchProgress = 0;
+                // Calculate phase: Extension vs Recovery
+                if (punchState.time < CONFIG.punchSpeed) {
+                    // Extension: Ease Out Sine
+                    const t = punchState.time / CONFIG.punchSpeed;
+                    punchProgress = Math.sin(t * Math.PI / 2); 
+                } else {
+                    // Recovery: Linear return
+                    const t = (punchState.time - CONFIG.punchSpeed) / CONFIG.punchRecovery;
+                    punchProgress = 1 - t;
+                    if (punchProgress < 0) punchProgress = 0;
+                }
+
+                const punchValue = punchProgress * CONFIG.punchReach;
+                const twistValue = punchProgress * 1.5; // Corkscrew twist amount
+
+                if (punchState.side === 'left') {
+                    // Left Hand Logic
+                    const lZ_Base = -0.5;
+                    const lX_Base = -0.5;
+                    
+                    // Move forward with randomness
+                    leftHand.position.z = lZ_Base - punchValue;
+                    leftHand.position.x = lX_Base + (punchValue * 0.15) + (punchState.randX * punchProgress); 
+                    leftHand.position.y = (-0.4 + (punchState.randY * punchProgress)); // Height variation
+                    
+                    // Rotate with randomness
+                    leftHand.rotation.y = -0.2 - (punchProgress * 0.2) + (punchState.randRot * punchProgress);
+                    leftHand.rotation.z = -0.2 - twistValue; // Twist inward
+                } else {
+                    // Right Hand Logic
+                    const rZ_Base = -0.5;
+                    const rX_Base = 0.5;
+                    
+                    rightHand.position.z = rZ_Base - punchValue;
+                    rightHand.position.x = rX_Base - (punchValue * 0.15) + (punchState.randX * punchProgress);
+                    rightHand.position.y = (-0.4 + (punchState.randY * punchProgress)); // Height variation
+                    
+                    rightHand.rotation.y = 0.2 + (punchProgress * 0.2) + (punchState.randRot * punchProgress);
+                    rightHand.rotation.z = 0.2 + twistValue; // Twist inward
+                }
+                
+                // Camera shake on impact (peak extension)
+                if (punchState.time > CONFIG.punchSpeed && punchState.time < CONFIG.punchSpeed + delta * 2) {
+                    const yawKick = (punchState.side === 'right') ? -0.02 : 0.02;
+                    addCameraShake(0.015, yawKick + (punchState.randRot * 0.1), 0); 
+                    crosshair.style.transform = `translate(-50%, -50%) rotate(45deg) scale(1.5)`;
+                    setTimeout(() => crosshair.style.transform = `translate(-50%, -50%) rotate(45deg) scale(1.0)`, 50);
+                }
+
+                if (punchState.time >= totalDur) {
+                    punchState.active = false;
+                }
+            } else {
+                 // Smoothly Reset Rotations/Positions to Idle
+                 // Left Idle: Rot(0.2, -0.2, -0.2)
+                 leftHand.rotation.x = THREE.MathUtils.lerp(leftHand.rotation.x, 0.2, delta * 10);
+                 leftHand.rotation.y = THREE.MathUtils.lerp(leftHand.rotation.y, -0.2, delta * 10);
+                 leftHand.rotation.z = THREE.MathUtils.lerp(leftHand.rotation.z, -0.2, delta * 10);
+                 
+                 // Right Idle: Rot(0.2, 0.2, 0.2)
+                 rightHand.rotation.x = THREE.MathUtils.lerp(rightHand.rotation.x, 0.2, delta * 10);
+                 rightHand.rotation.y = THREE.MathUtils.lerp(rightHand.rotation.y, 0.2, delta * 10);
+                 rightHand.rotation.z = THREE.MathUtils.lerp(rightHand.rotation.z, 0.2, delta * 10);
+            }
+
+            // --- CAMERA SHAKE DECAY ---
+            camShakePitch = THREE.MathUtils.lerp(camShakePitch, 0, delta * 15.0);
+            camShakeYaw = THREE.MathUtils.lerp(camShakeYaw, 0, delta * 15.0);
+            camShakeRoll = THREE.MathUtils.lerp(camShakeRoll, 0, delta * 15.0);
+
+            const finalPitch = targetPitch + camShakePitch;
+            pitchObject.rotation.x = THREE.MathUtils.lerp(pitchObject.rotation.x, finalPitch, lerpFactor);
+            
+            const velocity = player.velocity.clone();
+            velocity.applyAxisAngle(new THREE.Vector3(0,1,0), -yawObject.rotation.y);
+            const strafeSpeed = -velocity.x;
+            const targetTilt = THREE.MathUtils.clamp(strafeSpeed * CONFIG.tiltMult, -CONFIG.maxTilt, CONFIG.maxTilt);
+            
+            camera.rotation.z = THREE.MathUtils.lerp(camera.rotation.z, targetTilt + camShakeRoll, delta * 5.0);
+            camera.rotation.y = camShakeYaw;
+
+            if (landingDip > 0) landingDip = THREE.MathUtils.lerp(landingDip, 0, delta * 8.0);
+            const landOffset = -landingDip;
+
+            // --- HEAD BOB ---
+            let bobOffsetY = 0;
+            let bobOffsetX = 0;
+            const speedMagnitude = Math.sqrt(player.velocity.x**2 + player.velocity.z**2);
+            if (player.onGround && speedMagnitude > 1 && !player.isSliding) { 
+                let bobFreq = CONFIG.bobSpeed;
+                let bobAmp = CONFIG.bobAmount;
+                if (player.isRunning) { bobAmp *= 1.3; bobFreq *= 1.2; }
+                else if (player.isCrouching) { bobAmp *= 0.5; }
+                headBobTimer += delta * bobFreq;
+                bobOffsetY = Math.sin(headBobTimer * 2) * bobAmp;
+                bobOffsetX = Math.cos(headBobTimer) * bobAmp * 0.5;
+            } else {
+                headBobTimer = 0;
+            }
+
+            let targetHeight = CONFIG.standingHeight;
+            if (player.isSliding || player.isCrouching) targetHeight = CONFIG.crouchHeight;
+            pitchObject.position.y += (targetHeight - pitchObject.position.y) * CONFIG.heightLerpSpeed * delta;
+            
+            camera.position.y = THREE.MathUtils.lerp(camera.position.y, bobOffsetY + landOffset, delta * 15.0);
+            camera.position.x = THREE.MathUtils.lerp(camera.position.x, bobOffsetX, delta * 15.0);
+
+            // --- HANDS ANIMATION (IDLE & SWAY) ---
+            // 1. Mouse Sway
+            handSwayX = THREE.MathUtils.lerp(handSwayX, 0, delta * 5); // decay
+            handSwayY = THREE.MathUtils.lerp(handSwayY, 0, delta * 5);
+            
+            const hSX = THREE.MathUtils.clamp(handSwayX, -0.1, 0.1);
+            const hSY = THREE.MathUtils.clamp(handSwayY, -0.1, 0.1);
+
+            // Base positions (Idle)
+            // Determine Y target based on zoom. Hide hands if zoomed.
+            let baseY = -0.4;
+            if (player.isZoomed) baseY = -2.0; // Hide
+
+            let lX = -0.5, lY = baseY + (bobOffsetY * 0.05), lZ = -0.5;
+            let rX = 0.5, rY = baseY + (bobOffsetY * 0.05), rZ = -0.5;
+            
+            // Apply Sway
+            lX += hSX; lY += hSY;
+            rX += hSX; rY += hSY;
+
+            // Apply base position lerps (Only if not punching, otherwise punch overrides)
+            if (!punchState.active) {
+                leftHand.position.x = THREE.MathUtils.lerp(leftHand.position.x, lX, delta * 10);
+                leftHand.position.y = THREE.MathUtils.lerp(leftHand.position.y, lY, delta * 10);
+                leftHand.position.z = THREE.MathUtils.lerp(leftHand.position.z, lZ, delta * 10);
+
+                rightHand.position.x = THREE.MathUtils.lerp(rightHand.position.x, rX, delta * 10);
+                rightHand.position.y = THREE.MathUtils.lerp(rightHand.position.y, rY, delta * 10);
+                rightHand.position.z = THREE.MathUtils.lerp(rightHand.position.z, rZ, delta * 10);
+            } else {
+                if (punchState.side === 'left') {
+                    // Update Right Hand (Idle)
+                    rightHand.position.x = THREE.MathUtils.lerp(rightHand.position.x, rX, delta * 10);
+                    rightHand.position.y = THREE.MathUtils.lerp(rightHand.position.y, rY, delta * 10);
+                    rightHand.position.z = THREE.MathUtils.lerp(rightHand.position.z, rZ, delta * 10);
+                } else {
+                    // Update Left Hand (Idle)
+                    leftHand.position.x = THREE.MathUtils.lerp(leftHand.position.x, lX, delta * 10);
+                    leftHand.position.y = THREE.MathUtils.lerp(leftHand.position.y, lY, delta * 10);
+                    leftHand.position.z = THREE.MathUtils.lerp(leftHand.position.z, lZ, delta * 10);
+                }
+            }
+
+            // --- FOV ---
+            let fovOffset = 0;
+            if (player.isSliding) fovOffset = CONFIG.fovOffsets.slide;
+            else if (player.isCrouching) fovOffset = CONFIG.fovOffsets.crouch; 
+            else if (!player.onGround) fovOffset = CONFIG.fovOffsets.air;
+            else if (player.isRunning && moveState.forward) fovOffset = CONFIG.fovOffsets.run;
+            else if (moveState.backward) fovOffset = CONFIG.fovOffsets.backward;
+            else if (speedMagnitude > 1.0) fovOffset = CONFIG.fovOffsets.walk;
+            if (speedMagnitude > 15) fovOffset += (speedMagnitude - 15) * 0.5;
+            const targetFov = Math.min(CONFIG.fov + fovOffset, 130); 
+            
+            camera.fov += (targetFov - camera.fov) * CONFIG.fovLerpSpeed * delta;
+            camera.updateProjectionMatrix();
+
+            // --- HUD ---
+            hudSwayX = THREE.MathUtils.lerp(hudSwayX, 0, delta * CONFIG.swaySmoothing);
+            hudSwayY = THREE.MathUtils.lerp(hudSwayY, 0, delta * CONFIG.swaySmoothing);
+            const moveSwayX = -velocity.x * CONFIG.moveSwayMult;
+            const moveSwayY = -velocity.y * (CONFIG.moveSwayMult * 0.5);
+            const zVelocity = velocity.z; 
+            const depthFactor = -zVelocity * CONFIG.moveScaleMult;
+            
+            const targetScale = 1.0 + Math.max(-0.05, Math.min(0.1, depthFactor));
+            currentHudScale = THREE.MathUtils.lerp(currentHudScale, targetScale, delta * 5.0);
+            const finalX = -hudSwayX + moveSwayX;
+            const finalY = -hudSwayY + moveSwayY;
+
+            if (cyberHud) {
+                cyberHud.style.transform = `skewX(-10deg) translate(${finalX}px, ${finalY}px) scale(${currentHudScale})`;
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const delta = (time - lastTime) / 1000;
+            lastTime = time;
+
+            if (isLocked) {
+                const safeDelta = Math.min(delta, 0.1);
+                updatePhysics(safeDelta);
+                updateCameraEffects(safeDelta);
+            }
+            renderer.render(scene, camera);
+        }
+
+    </script>
+</body>
+</html>
